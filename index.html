@@ -80,6 +80,10 @@ input[readonly]{background:var(--soft);}
 .foot{text-align:center;padding:6px;font-size:11px;color:var(--muted);}
 .spinner{display:inline-block;width:10px;height:10px;border:2px solid var(--iborder);border-top-color:var(--brand);border-radius:50%;animation:spin .6s linear infinite;}
 @keyframes spin{to{transform:rotate(360deg);}}
+.btn-bk{height:52px;border-radius:12px;border:1px solid var(--iborder);background:#fff;color:var(--text);font-family:inherit;font-size:15px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;}
+.btn-bk svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;}
+.bk-note{font-size:13px;line-height:1.5;color:var(--muted);margin-top:12px;}
+.bk-note:empty{display:none;}
 </style>
 </head>
 <body>
@@ -87,7 +91,6 @@ input[readonly]{background:var(--soft);}
 <header class="hdr">
   <img src="icon-192.png" alt="Kailash Parbat">
   <div><h1>KP1 Sales Report</h1><p>Daily sales, MTD and tender</p></div>
-  <span id="cloudStatus" title="Cloud sync status">⏳</span>
 </header>
 
 <div class="wrap">
@@ -164,6 +167,17 @@ input[readonly]{background:var(--soft);}
     <div id="histList"><div style="font-size:11px;color:var(--muted);text-align:center;padding:10px">No data saved yet for this month.</div></div>
   </div>
 
+  <div class="card">
+    <div class="sec"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="7" ry="2.5"/><path d="M5 5v14c0 1.400 3 2.500 7 2.500s7-1.100 7-2.500V5M5 12c0 1.400 3 2.500 7 2.500s7-1.100 7-2.500"/></svg></span> Backup &amp; restore</div>
+    <div class="grid2">
+      <button class="btn-bk" onclick="exportData()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M4 16v4h16v-4"/></svg>Export data</button>
+      <button class="btn-bk" onclick="document.getElementById('importFile').click()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M4 16v4h16v-4"/></svg>Import data</button>
+    </div>
+    <input type="file" id="importFile" accept=".json,application/json" hidden onchange="importData(this)">
+    <p class="bk-note">Export saves every saved day (all months) to a file. Import adds them back, for a backup or to move to another phone.</p>
+    <p class="bk-note" id="bkMsg" role="status"></p>
+  </div>
+
   <div class="foot">KP1 · DAILY SALES AUTOMATION · GST@9%</div>
 </div>
 
@@ -208,7 +222,6 @@ const localStore={
 window.storage = localStore; // start with local, upgrade to cloud
 
 async function initFirebase(){
-  const statusEl = document.getElementById('cloudStatus');
   try{
     firebase.initializeApp(FIREBASE_CONFIG);
     const db = firebase.firestore();
@@ -261,13 +274,9 @@ async function initFirebase(){
       }
     };
 
-    statusEl.textContent='☁️';
-    statusEl.title='Connected to Google Cloud';
     console.log('Firebase connected ✓');
 
   }catch(err){
-    document.getElementById('cloudStatus').textContent='📴';
-    document.getElementById('cloudStatus').title='Offline — data saved locally';
     console.warn('Firebase unavailable, using local storage:', err.message);
     window.storage = localStore;
   }
@@ -557,6 +566,41 @@ async function clearHistory(){
     btn.textContent='🗑️ History Cleared';btn.classList.add('saved');
     setTimeout(()=>{btn.textContent=orig;btn.classList.remove('saved');},2500);
   }catch(e){alert('Could not clear history. Please try again.');}
+}
+
+// ── BACKUP & RESTORE ─────────────────────────────────────────
+const bkMsg=t=>document.getElementById('bkMsg').textContent=t;
+async function exportData(){
+  try{
+    const res=await window.storage.list('daily:');
+    const days={};
+    for(const k of [...res.keys].sort()) days[k]=(await window.storage.get(k)).value;
+    const n=Object.keys(days).length;
+    if(!n){bkMsg('No saved days to export yet.');return;}
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([JSON.stringify({app:'KP1',days},null,2)],{type:'application/json'}));
+    a.download=`KP1-backup-${new Date().toLocaleDateString('en-CA')}.json`;
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+    bkMsg(`Exported ${n} saved day(s). Check your Downloads folder.`);
+  }catch(e){bkMsg('Export failed. Please try again.');}
+}
+async function importData(input){
+  const file=input.files[0];input.value='';
+  if(!file)return;
+  let rows;
+  try{
+    const data=JSON.parse(await file.text());
+    if(data.app!=='KP1')throw 0;
+    rows=Object.entries(data.days).filter(([k,v])=>/^daily:\d{4}-\d{2}-\d{2}$/.test(k)&&isFinite(parseFloat(v)));
+    if(!rows.length)throw 0;
+  }catch(e){bkMsg('This is not a KP1 backup file. Choose a file made with Export data.');return;}
+  if(!confirm(`Import ${rows.length} saved day(s)? Days with the same date will be replaced.`))return;
+  try{
+    for(const [k,v] of rows) await window.storage.set(k,String(v));
+    await onDateChange();
+    bkMsg(`Imported ${rows.length} day(s).`);
+  }catch(e){bkMsg('Import stopped part way. Please import the file again.');}
 }
 
 // ── PRINT HISTORY ─────────────────────────────────────────────
